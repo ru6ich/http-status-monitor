@@ -125,7 +125,7 @@ def run_status_check(status_code : int) -> None:
     try:
         response = send_status_request(status_code)
         process_response(response)
-
+        
     except RequestException as error:
         raise RuntimeError(
             f"Network error while requesting {request_url}: {error}"

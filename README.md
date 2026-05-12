@@ -8,7 +8,7 @@ HTTP Status Monitor это учебный проект для пошаговой
 2. Контейнеризация скрипта с помощью Docker.
 3. Автоматизация установки Docker и запуска контейнера с помощью Ansible.
 
-На ткущем этапе реализован первый раздел: Python-скрипт, который выполняет HTTP-запросы, классифицирует HTTP-статусы и по-разному обрабатывает успешные и ошибочные ответы.
+На текущем этапе реализованы первые два раздела: Python-скрипт, который выполняет HTTP-запросы и обрабатывает HTTP-статусы, а также Docker-образ для запуска этого скрипта в контейнере.
 
 ---
 
@@ -20,6 +20,9 @@ http-status-monitor/
 │   ├── status_monitor.py
 │   └── requirements.txt
 ├── 02-docker/
+│   ├── Dockerfile
+│   ├── status_monitor.py
+│   └── requirements.txt
 ├── 03-ansible/
 ├── README.md
 └── .gitignore
@@ -35,7 +38,7 @@ http-status-monitor/
 
 ```text
 | Класс статуса | Диапазон | Поведение скрипта |
-
+|---|---:|---|
 | `1xx` | `100–199` | логирует статус-код и тело ответа |
 | `2xx` | `200–299` | логирует статус-код и тело ответа |
 | `3xx` | `300–399` | логирует статус-код и тело ответа |
@@ -88,7 +91,7 @@ chmod +x 01-script/status_monitor.py
 
 ## Пример успешной проверки логики
 
-Из моей сети `https://httpstat.us` работал корректно не для всех статус-кодов, поэтому я переопределил  целевой сервис через переменную окружения, чтобы проверить работу скрипта. По умолчанию используется `https://httpstat.us`, но можно выбрать лбой сервис с похожим функционалом.
+Из моей сети `https://httpstat.us` работал корректно не для всех статус-кодов, поэтому я переопределил целевой сервис через переменную окружения, чтобы проверить работу скрипта. По умолчанию используется `https://httpstat.us`, но можно выбрать любой сервис с похожим функционалом.
 
 ```bash
 TARGET_SERVICE_URL=https://httpbin.org/status python3 01-script/status_monitor.py
@@ -141,7 +144,7 @@ ERROR | Status check failed | status_code=404 | error=HTTP status check failed |
 
 ### Network error
 
-Это ситуация, когда HTTP ответ вообще не был получен:
+Это ситуация, когда HTTP-ответ вообще не был получен:
 
 ```text
 TLS error
@@ -161,6 +164,113 @@ ERROR | Status check failed | status_code=404 | error=Network error while reques
 
 ---
 
+## Раздел 2. Работа с Docker
+
+Во втором разделе скрипт из первого этапа упакован в Docker-образ.
+
+Dockerfile находится в директории:
+
+```text
+02-docker/Dockerfile
+```
+
+Образ собирается на базе официального образа Ubuntu 22.04:
+
+```dockerfile
+FROM ubuntu:22.04
+```
+
+Внутри контейнера устанавливаются:
+
+- Python 3;
+- pip;
+- системные сертификаты для HTTPS-запросов;
+- зависимости из `requirements.txt`.
+
+После запуска контейнера автоматически выполняется скрипт `status_monitor.py`.
+
+---
+
+## Сборка Docker-образа
+
+Перейти в директорию второго этапа:
+
+```bash
+cd 02-docker
+```
+
+Собрать образ:
+
+```bash
+docker build -t http-status-monitor:section2 .
+```
+
+Проверить, что образ появился локально:
+
+```bash
+docker images | grep http-status-monitor
+```
+
+---
+
+## Запуск контейнера
+
+Запустить контейнер:
+
+```bash
+docker run --name http-status-monitor-section2 http-status-monitor:section2
+```
+
+---
+
+## Проверка через docker logs
+
+По условию задания результат работы нужно проверить через `docker logs`.
+
+```bash
+docker logs http-status-monitor-section2
+```
+
+В логах должен быть вывод скрипта: отправленные запросы, полученные статусы, ошибки для `4xx` и `5xx`, а также возможные сетевые ошибки.
+
+Если нужно запустить контейнер повторно, старый контейнер с таким именем нужно удалить:
+
+```bash
+docker rm http-status-monitor-section2
+```
+
+После этого можно снова выполнить:
+
+```bash
+docker run --name http-status-monitor-section2 http-status-monitor:section2
+docker logs http-status-monitor-section2
+```
+
+---
+
+## Запуск контейнера с другим тестовым сервисом
+
+Как и в локальном запуске, целевой сервис можно переопределить через переменную окружения.
+
+```bash
+docker rm http-status-monitor-section2
+
+docker run \
+  --name http-status-monitor-section2 \
+  -e TARGET_SERVICE_URL=https://httpbin.org/status \
+  http-status-monitor:section2
+```
+
+Проверить результат:
+
+```bash
+docker logs http-status-monitor-section2
+```
+
+Так можно убедиться, что скрипт корректно работает уже не только локально, но и внутри Docker-контейнера.
+
+---
+
 ## Команды для проверки
 
 Обычный запуск по условию задания:
@@ -175,9 +285,36 @@ python3 01-script/status_monitor.py
 TARGET_SERVICE_URL=https://httpbin.org/status python3 01-script/status_monitor.py
 ```
 
-Проверка доступности сервсов через `curl`:
+Проверка доступности сервисов через `curl`:
 
 ```bash
 curl -i https://httpstat.us/204
 curl -i https://httpbin.org/status/204
+```
+
+Сборка Docker-образа:
+
+```bash
+cd 02-docker
+docker build -t http-status-monitor:section2 .
+```
+
+Запуск контейнера и просмотр логов:
+
+```bash
+docker run --name http-status-monitor-section2 http-status-monitor:section2
+docker logs http-status-monitor-section2
+```
+
+Запуск контейнера через `httpbin`:
+
+```bash
+docker rm http-status-monitor-section2
+
+docker run \
+  --name http-status-monitor-section2 \
+  -e TARGET_SERVICE_URL=https://httpbin.org/status \
+  http-status-monitor:section2
+
+docker logs http-status-monitor-section2
 ```

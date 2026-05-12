@@ -1,0 +1,134 @@
+---
+- name: Install Docker and run HTTP Status Monitor container
+  hosts: local
+  become: true
+  gather_facts: true
+
+  vars:
+    project_root: "{{ playbook_dir }}/.."
+    docker_context_dir: "{{ project_root }}/02-docker"
+
+    image_name: "http-status-monitor"
+    image_tag: "section3"
+    container_name: "http-status-monitor-section3"
+
+    # Default Docker image target is https://httpstat.us.
+    # httpbin is used here only to make the Ansible run reproducible
+    # in networks where httpstat.us breaks TLS connections.
+    target_service_url: "https://httpbin.org/status"
+
+    base_packages_by_os_family:
+      Debian:
+        - python3-pip
+        - ca-certificates
+      RedHat:
+        - python3-pip
+        - ca-certificates
+
+    docker_packages_by_os_family:
+      Debian:
+        - docker.io
+      RedHat:
+        - docker-ce
+
+  tasks:
+    - name: Show target system information
+      ansible.builtin.debug:
+        msg:
+          - "Distribution: {{ ansible_distribution }}"
+          - "OS family: {{ ansible_os_family }}"
+          - "Docker context: {{ docker_context_dir }}"
+
+    - name: Install base required packages
+      ansible.builtin.package:
+        name: "{{ base_packages_by_os_family[ansible_os_family] }}"
+        state: present
+
+    - name: Check if Docker is already installed
+      ansible.builtin.command:
+        cmd: docker --version
+      register: docker_cli_check
+      changed_when: false
+      failed_when: false
+
+    - name: Install Docker if it is not installed
+      ansible.builtin.package:
+        name: "{{ docker_packages_by_os_family[ansible_os_family] }}"
+        state: present
+      when: docker_cli_check.rc != 0
+
+    - name: Ensure docker group exists
+      ansible.builtin.group:
+        name: docker
+        state: present
+
+    - name: Add current user to docker group
+      ansible.builtin.user:
+        name: "{{ ansible_user_id }}"
+        groups: docker
+        append: true
+
+    - name: Enable and start Docker service
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Check Docker version
+      ansible.builtin.command:
+        cmd: docker --version
+      register: docker_version_result
+      changed_when: false
+
+    - name: Show Docker version
+      ansible.builtin.debug:
+        var: docker_version_result.stdout
+
+    - name: Build Docker image
+      ansible.builtin.command:
+        cmd: "docker build -t {{ image_name }}:{{ image_tag }} ."
+        chdir: "{{ docker_context_dir }}"
+      register: docker_build_result
+      changed_when: true
+
+    - name: Remove old container if it exists
+      ansible.builtin.command:
+        cmd: "docker rm -f {{ container_name }}"
+      register: remove_container_result
+      failed_when: false
+      changed_when: remove_container_result.rc == 0
+
+    - name: Run Docker container
+      ansible.builtin.command:
+        cmd: >
+          docker run
+          --name {{ container_name }}
+          -e TARGET_SERVICE_URL={{ target_service_url }}
+          {{ image_name }}:{{ image_tag }}
+      register: docker_run_result
+      changed_when: true
+
+    - name: Check container exit code
+      ansible.builtin.command:
+        cmd: "docker inspect {{ container_name }} --format='{{ '{{' }} .State.ExitCode {{ '}}' }}'"
+      register: container_exit_code_result
+      changed_when: false
+
+    - name: Show container exit code
+      ansible.builtin.debug:
+        var: container_exit_code_result.stdout
+
+    - name: Get container logs
+      ansible.builtin.shell:
+        cmd: "docker logs {{ container_name }} 2>&1"
+      register: docker_logs_result
+      changed_when: false
+
+    - name: Show container logs
+      ansible.builtin.debug:
+        msg: "{{ docker_logs_result.stdout_lines }}"
+
+    - name: Fail if container did not exit successfully
+      ansible.builtin.fail:
+        msg: "Container finished with non-zero exit code: {{ container_exit_code_result.stdout }}"
+      when: container_exit_code_result.stdout | int != 0

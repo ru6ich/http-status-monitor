@@ -6,9 +6,9 @@ HTTP Status Monitor это учебный проект для пошаговой
 
 1. Разработка Python-скрипта для проверки HTTP-статусов.
 2. Контейнеризация скрипта с помощью Docker.
-3. Автоматизация установки Docker и запуска контейнера с помощью Ansible.
+3. Автоматизация сборки Docker-образа и запуска контейнера с помощью Ansible.
 
-На текущем этапе реализованы первые два раздела: Python-скрипт, который выполняет HTTP-запросы и обрабатывает HTTP-статусы, а также Docker-образ для запуска этого скрипта в контейнере.
+На текущем этапе реализованы все три раздела: Python-скрипт, Docker-образ для его запуска и Ansible playbook, который автоматизирует сборку образа, запуск контейнера и проверку результата через логи.
 
 ---
 
@@ -24,6 +24,8 @@ http-status-monitor/
 │   ├── status_monitor.py
 │   └── requirements.txt
 ├── 03-ansible/
+│   ├── inventory.ini
+│   └── playbook.yml
 ├── README.md
 └── .gitignore
 ```
@@ -72,7 +74,7 @@ requests==2.32.3
 
 ---
 
-## Запуск
+## Запуск скрипта
 
 Запуск из корня проекта:
 
@@ -221,6 +223,8 @@ docker images | grep http-status-monitor
 docker run --name http-status-monitor-section2 http-status-monitor:section2
 ```
 
+Контейнер выполнит скрипт и завершится. Это нормальное поведение для одноразовая проверка HTTP-статусов.
+
 ---
 
 ## Проверка через docker logs
@@ -267,19 +271,112 @@ docker run \
 docker logs http-status-monitor-section2
 ```
 
-Так можно убедиться, что скрипт корректно работает уже не только локально, но и внутри Docker-контейнера.
+---
+
+## Раздел 3. Работа с Ansible
+
+В третьем разделе запуск через Docker автоматизирован с помощью Ansible.
+
+Файлы третьего этапа находятся в директории:
+
+```text
+03-ansible/
+├── inventory.ini
+└── playbook.yml
+```
+
+`inventory.ini` описывает, где выполнять playbook. В этом проекте используется локальный запуск:
+
+```ini
+[local]
+localhost ansible_connection=local
+```
+
+---
+
+## Что делает playbook
+
+Playbook `03-ansible/playbook.yml` выполняет следующие шаги:
+
+1. Показывает информацию о целевой системе и Docker context.
+2. Устанавливает базовые зависимости через `dnf`.
+3. Проверяет установленный Docker.
+4. Запускает и включает `docker.service`.
+5. Собирает Docker-образ из директории `02-docker`.
+6. Удаляет старый контейнер с таким же именем, если он существует.
+7. Запускает новый контейнер.
+8. Проверяет exit code контейнера.
+9. Получает логи контейнера через `docker logs`.
+10. Завершает playbook с ошибкой, если контейнер завершился с ненулевым exit code.
+
+Playbook рассчитан на локальный запуск на Fedora 43.
+
+---
+
+## Запуск Ansible playbook
+
+Из корня проекта:
+
+```bash
+ansible-playbook -i 03-ansible/inventory.ini 03-ansible/playbook.yml -K
+```
+
+Флаг `-K` нужен, чтобы Ansible запросил пароль для `sudo`, так как playbook управляет системными пакетами и сервисом Docker.
+
+---
+
+## Пример успешного выполнения Ansible
+
+При успешном запуске Ansible должен завершиться без ошибок:
+
+```text
+PLAY RECAP *********************************************************************
+localhost                  : ok=16   changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+```
+
+Также playbook проверяет код завершения контейнера:
+
+```text
+"container_exit_code_result.stdout": "0"
+```
+
+`0` означает, что контейнер завершился успешно.
+
+---
+
+## Пример логов контейнера через Ansible
+
+Playbook получает логи контейнера командой `docker logs` и выводит их в результате выполнения:
+
+```text
+2026-05-12 08:27:45,154 | INFO | Starting HTTP status monitor
+2026-05-12 08:27:45,155 | INFO | Target Service: https://httpbin.org/status
+2026-05-12 08:27:45,155 | INFO | Sending request | url=https://httpbin.org/status/102
+2026-05-12 08:27:45,912 | INFO | Received 1xx response | status_code=102 | body=''
+2026-05-12 08:27:45,912 | INFO | Sending request | url=https://httpbin.org/status/204
+2026-05-12 08:27:46,627 | INFO | Received 2xx response | status_code=204 | body=''
+2026-05-12 08:27:46,627 | INFO | Sending request | url=https://httpbin.org/status/303
+2026-05-12 08:27:47,762 | INFO | Received 3xx response | status_code=303 | body=''
+2026-05-12 08:27:47,763 | INFO | Sending request | url=https://httpbin.org/status/404
+2026-05-12 08:27:48,429 | ERROR | Status check failed | status_code=404 | error=HTTP status check failed | status_class=4xx | status_code=404 | body=''
+2026-05-12 08:27:48,430 | INFO | Sending request | url=https://httpbin.org/status/500
+2026-05-12 08:27:49,174 | ERROR | Status check failed | status_code=500 | error=HTTP status check failed | status_class=5xx | status_code=500 | body=''
+2026-05-12 08:27:49,175 | INFO | HTTP Status monitor finished
+```
+
+В логах есть `ERROR` для `404` и `500`, но это ожидаемое поведение скрипта: эти статусы специально используются для проверки обработки `4xx` и `5xx`.
 
 ---
 
 ## Команды для проверки
 
-Обычный запуск по условию задания:
+Обычный запуск скрипта:
 
 ```bash
 python3 01-script/status_monitor.py
 ```
 
-Диагностический запуск через любой тестовый сервис:
+Диагностический запуск скрипта через любой тестовый сервис:
 
 ```bash
 TARGET_SERVICE_URL=https://httpbin.org/status python3 01-script/status_monitor.py
@@ -317,4 +414,10 @@ docker run \
   http-status-monitor:section2
 
 docker logs http-status-monitor-section2
+```
+
+Запуск Ansible playbook:
+
+```bash
+ansible-playbook -i 03-ansible/inventory.ini 03-ansible/playbook.yml -K
 ```
